@@ -186,7 +186,7 @@
                             <label class="block text-sm font-semibold text-slate-700 mb-1.5">Tên đăng nhập / Mã học sinh <span class="text-rose-500">*</span></label>
                             <div class="relative">
                                 <i data-lucide="user-check" class="w-5 h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-                                <input type="text" id="student-username" autocomplete="off" placeholder="Ví dụ: hs11a1_01 hoặc 11001"
+                                <input type="text" id="student-username" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="Ví dụ: hs11a1_01 hoặc 11001"
                                     class="w-full pl-11 pr-4 py-3 rounded-xl border border-slate-300 text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
                             </div>
                         </div>
@@ -202,7 +202,7 @@
                             </div>
                             <div class="relative">
                                 <i data-lucide="lock" class="w-5 h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-                                <input type="password" id="student-password" autocomplete="new-password" placeholder="Nhập mật khẩu của em..."
+                                <input type="password" id="student-password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-form-type="other" placeholder="Nhập mật khẩu của em..."
                                     class="w-full pl-11 pr-12 py-3 rounded-xl border border-slate-300 text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
                                 <button type="button" onclick="toggleStudentPasswordVisibility()" title="Hiện / Ẩn mật khẩu"
                                     class="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 cursor-pointer">
@@ -1560,6 +1560,9 @@
             violations: 0,
             violationLogs: [],
             lastViolationTime: 0,
+            antiCheatGraceUntil: 0,
+            ignoreSavePasswordBlur: false,
+            hasEnteredFullscreen: false,
             lastResult: null
         };
 
@@ -1905,6 +1908,7 @@
                 } else if (elem.msRequestFullscreen) {
                     await elem.msRequestFullscreen();
                 }
+                currentExam.hasEnteredFullscreen = true;
                 const btnReenter = document.getElementById('btn-reenter-fullscreen');
                 if (btnReenter) btnReenter.classList.add('hidden');
             } catch (err) {
@@ -1967,16 +1971,17 @@
         ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(evt => {
             document.addEventListener(evt, () => {
                 if (!currentExam.active || currentExam.submitting) return;
-                if (!isFullscreenActive()) {
+                if (isFullscreenActive()) {
+                    currentExam.hasEnteredFullscreen = true;
+                    const btnReenter = document.getElementById('btn-reenter-fullscreen');
+                    if (btnReenter) btnReenter.classList.add('hidden');
+                } else if (currentExam.hasEnteredFullscreen) {
                     const btnReenter = document.getElementById('btn-reenter-fullscreen');
                     if (btnReenter) btnReenter.classList.remove('hidden');
                     triggerAntiCheatViolation(
                         'Em đã thoát chế độ Toàn màn hình!',
                         'Hệ thống yêu cầu giữ chế độ Toàn màn hình trong suốt quá trình làm bài. Bấm nút bên dưới để quay lại phòng thi.'
                     );
-                } else {
-                    const btnReenter = document.getElementById('btn-reenter-fullscreen');
-                    if (btnReenter) btnReenter.classList.add('hidden');
                 }
             });
         });
@@ -1991,17 +1996,36 @@
             }
         });
 
+        // Bỏ qua blur do hộp thoại "Lưu mật khẩu?" của trình duyệt ngay sau khi đăng nhập
+        document.addEventListener('pointerdown', (e) => {
+            if (!currentExam.active || !currentExam.ignoreSavePasswordBlur) return;
+            if (currentExam.startTime && (Date.now() - currentExam.startTime > 1000)) {
+                const examSection = document.getElementById('view-exam-taking');
+                if (examSection && examSection.contains(e.target)) {
+                    currentExam.ignoreSavePasswordBlur = false;
+                }
+            }
+        }, true);
+
         window.addEventListener('blur', () => {
             if (!currentExam.active || currentExam.submitting) return;
             setTimeout(() => {
                 if (!currentExam.active || currentExam.submitting) return;
+                if (document.hasFocus()) return;
                 const activeEl = document.activeElement;
                 if (activeEl && activeEl.tagName === 'IFRAME') return;
+
+                // Khi hộp thoại "Lưu mật khẩu?" hiện lên hoặc vừa được đóng,
+                // tab vẫn hiển thị (document.hidden === false) nên không tính là gian lận
+                if (!document.hidden && (Date.now() < currentExam.antiCheatGraceUntil || currentExam.ignoreSavePasswordBlur)) {
+                    return;
+                }
+
                 triggerAntiCheatViolation(
                     'Phát hiện rời khỏi cửa sổ làm bài!',
                     'Em vừa chuyển sang cửa sổ hoặc ứng dụng khác. Vui lòng tập trung làm bài trong màn hình thi.'
                 );
-            }, 150);
+            }, 250);
         });
 
         document.addEventListener('keydown', (e) => {
@@ -2404,6 +2428,9 @@
                 violations: 0,
                 violationLogs: [],
                 lastViolationTime: 0,
+                antiCheatGraceUntil: Date.now() + 15000,
+                ignoreSavePasswordBlur: requireLogin,
+                hasEnteredFullscreen: false,
                 lastResult: null
             };
 
